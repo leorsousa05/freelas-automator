@@ -1,7 +1,10 @@
 import logging
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
+from app.middleware.timing import TimingMiddleware
 from app.utils.timing import timed
 
 
@@ -59,3 +62,39 @@ def test_timed_logs_end_on_exception(caplog):
 
     assert "[TIMER] START fail" in caplog.text
     assert "[TIMER] END fail" in caplog.text
+
+
+def test_timing_middleware_logs_request(caplog):
+    caplog.set_level(logging.INFO)
+
+    app = FastAPI()
+    app.add_middleware(TimingMiddleware)
+
+    @app.get("/test")
+    def endpoint():
+        return {"ok": True}
+
+    client = TestClient(app)
+    response = client.get("/test")
+    assert response.status_code == 200
+
+    assert "[REQ] START GET /test" in caplog.text
+    assert "[REQ] END GET /test 200" in caplog.text
+
+
+def test_timing_middleware_logs_end_on_exception(caplog):
+    caplog.set_level(logging.INFO)
+
+    app = FastAPI()
+    app.add_middleware(TimingMiddleware)
+
+    @app.get("/error")
+    def endpoint():
+        raise ValueError("boom")
+
+    client = TestClient(app, raise_server_exceptions=False)
+    response = client.get("/error")
+    assert response.status_code == 500
+
+    assert "[REQ] START GET /error" in caplog.text
+    assert "[REQ] END GET /error 500" in caplog.text
