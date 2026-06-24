@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     jwt_secret_key: str = "change-me-in-production"
     jwt_algorithm: str = "HS256"
     jwt_access_token_expire_minutes: int = 30
+    log_level: str = "INFO"
 
     class Config:
         env_file = ".env"
