@@ -6,9 +6,10 @@ from app.database import engine, Base
 from app.api import accounts, projects, messages, proposals, jobs, dashboard, conversations, auth
 from app.worker.scheduler import start_scheduler, stop_scheduler
 from app.worker.pool import close_browser
+from app.config import settings
 
 logging.basicConfig(
-    level=logging.INFO,
+    level=getattr(logging, settings.log_level.upper(), logging.INFO),
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
 
