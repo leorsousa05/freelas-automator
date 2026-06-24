@@ -6,6 +6,7 @@ import re
 import urllib.parse
 from datetime import datetime
 from bs4 import BeautifulSoup
+from app.utils.timing import timed
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +63,7 @@ def _normalize_photo_url(url: str | None) -> str | None:
     return f"https://duqxk0v9olda1.cloudfront.net/profile/66x66/{url}"
 
 
+@timed()
 async def scrape_conversations(page) -> list[dict]:
     """Scrape conversation list from /messages."""
     logger.info("[SCRAPE-CONVERSATIONS] Navigating to /messages")
@@ -152,6 +154,7 @@ async def scrape_conversations(page) -> list[dict]:
     return []
 
 
+@timed(include_args=["conversation_external_id"])
 async def scrape_conversation_messages(page, conversation_external_id: str) -> list[dict]:
     """Scrape messages from a conversation detail page."""
     url = f"https://www.99freelas.com.br/messages/inbox/{conversation_external_id}"
@@ -234,6 +237,7 @@ async def scrape_conversation_messages(page, conversation_external_id: str) -> l
     return parsed
 
 
+@timed(include_args=["conversation_external_id"])
 async def send_message(page, conversation_external_id: str, text: str) -> dict:
     """Send a text message to a conversation via 99freelas."""
     logger.info("[SEND-MESSAGE] Sending to conversation %s", conversation_external_id)

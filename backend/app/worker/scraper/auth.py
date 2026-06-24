@@ -1,14 +1,22 @@
 import json
 import asyncio
 import logging
-from app.worker.pool import get_context, mark_login, is_login_fresh, get_login_lock
+from app.worker.pool import (
+    get_context,
+    mark_login,
+    is_login_fresh,
+    get_login_lock,
+    set_login_in_progress,
+)
 from app.worker.captcha import solve_turnstile
 from app.encryption import decrypt
+from app.utils.timing import timed
 from .constants import LOGIN_URL, TURNSTILE_SITE_KEY
 
 logger = logging.getLogger(__name__)
 
 
+@timed(include_args=["username"])
 async def ensure_logged_in(
     account_id: str,
     username: str,
@@ -66,62 +74,64 @@ async def _do_login(
             logger.warning("[LOGIN] Cookie restore error: %s", e)
 
     # Need to login — go fast to avoid token expiry
+    set_login_in_progress(account_id, True)
     logger.info("[LOGIN] Going to login page %s", LOGIN_URL)
-    await page.goto(LOGIN_URL)
-    await page.wait_for_selector("#email", timeout=15000)
-    await page.wait_for_selector("#senha", timeout=15000)
-    logger.info("[LOGIN] Login form visible, filling credentials")
-
-    await page.fill("#email", username)
-    await page.fill("#senha", decrypt(encrypted_password))
-
-    # Check for Cloudflare Turnstile captcha and solve immediately before token expires
-    logger.info("[LOGIN] Checking for captcha...")
     try:
-        turnstile = page.locator(".cf-turnstile").first
-        if await turnstile.is_visible(timeout=5000):
-            logger.info("[LOGIN] Captcha visible, solving with 2captcha...")
-            token = await solve_turnstile(TURNSTILE_SITE_KEY, LOGIN_URL)
-            if token:
-                logger.info("[LOGIN] Captcha solved, injecting token")
-                await page.evaluate(
-                    f"""
-                    (() => {{
-                        const token = "{token}";
-                        if (typeof turnstile !== "undefined") {{
-                            turnstile.getResponse = function() {{ return token; }};
-                        }} else {{
-                            window.turnstile = {{
-                                getResponse: function() {{ return token; }},
-                                ready: function(fn) {{ fn(); }},
-                                render: function() {{}},
-                                reset: function() {{}}
-                            }};
-                        }}
-                    }})()
-                    """
-                )
-        else:
-            logger.info("[LOGIN] No captcha visible")
-    except Exception as e:
-        logger.warning("[LOGIN] Captcha check error: %s", e)
+        await page.goto(LOGIN_URL)
+        await page.wait_for_selector("#email", timeout=15000)
+        await page.wait_for_selector("#senha", timeout=15000)
+        logger.info("[LOGIN] Login form visible, filling credentials")
 
-    logger.info("[LOGIN] Clicking login button...")
-    await page.click("#btnEfetuarLogin")
+        await page.fill("#email", username)
+        await page.fill("#senha", decrypt(encrypted_password))
 
-    # Wait for navigation away from login page (success) or detect error
-    try:
-        await page.wait_for_url(lambda url: "login" not in url, timeout=15000)
-        logger.info("[LOGIN] Navigation away from login detected")
-    except Exception:
-        await asyncio.sleep(2)
-        if "login" in page.url:
-            logger.error("[LOGIN] Login FAILED for %s (still on login page)", username)
-            await page.close()
-            raise Exception("Login failed for " + username)
+        # Check for Cloudflare Turnstile captcha and solve immediately before token expires
+        logger.info("[LOGIN] Checking for captcha...")
+        try:
+            turnstile = page.locator(".cf-turnstile").first
+            if await turnstile.is_visible(timeout=5000):
+                logger.info("[LOGIN] Captcha visible, solving with 2captcha...")
+                token = await solve_turnstile(TURNSTILE_SITE_KEY, LOGIN_URL)
+                if token:
+                    logger.info("[LOGIN] Captcha solved, injecting token")
+                    await page.evaluate(
+                        """(token) => {
+                            if (typeof turnstile !== "undefined") {
+                                turnstile.getResponse = function() { return token; };
+                            } else {
+                                window.turnstile = {
+                                    getResponse: function() { return token; },
+                                    ready: function(fn) { fn(); },
+                                    render: function() {},
+                                    reset: function() {}
+                                };
+                            }
+                        }""",
+                        token,
+                    )
+            else:
+                logger.info("[LOGIN] No captcha visible")
+        except Exception as e:
+            logger.warning("[LOGIN] Captcha check error: %s", e)
 
-    # Save cookies
-    mark_login(account_id)
-    cookies = await context.cookies()
-    logger.info("[LOGIN] Login SUCCESS for %s, cookies saved", username)
-    return page, json.dumps(cookies)
+        logger.info("[LOGIN] Clicking login button...")
+        await page.click("#btnEfetuarLogin")
+
+        # Wait for navigation away from login page (success) or detect error
+        try:
+            await page.wait_for_url(lambda url: "login" not in url, timeout=15000)
+            logger.info("[LOGIN] Navigation away from login detected")
+        except Exception:
+            await asyncio.sleep(2)
+            if "login" in page.url:
+                logger.error("[LOGIN] Login FAILED for %s (still on login page)", username)
+                await page.close()
+                raise Exception("Login failed for " + username)
+
+        # Save cookies
+        mark_login(account_id)
+        cookies = await context.cookies()
+        logger.info("[LOGIN] Login SUCCESS for %s, cookies saved", username)
+        return page, json.dumps(cookies)
+    finally:
+        set_login_in_progress(account_id, False)

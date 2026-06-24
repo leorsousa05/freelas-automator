@@ -3,8 +3,10 @@ from uuid import UUID
 from datetime import datetime
 from app.database import SessionLocal
 from app.models import Account, Project, Conversation, Proposal, ScrapingJob
+from app.schemas import FullSyncResult
 from app.worker.pool import close_context
 from app.crud import upsert_conversation
+from app.utils.timing import timed
 from .auth import ensure_logged_in
 from .projects import scrape_projects
 from .messages import scrape_conversations
@@ -13,7 +15,8 @@ from .my_proposals import scrape_my_proposals
 logger = logging.getLogger(__name__)
 
 
-async def run_full_sync(job_id: str, account_id: str, username: str, password_encrypted: str, cookies_json: str | None):
+@timed(include_args=["username"])
+async def run_full_sync(job_id: str, account_id: str, username: str, password_encrypted: str, cookies_json: str | None) -> FullSyncResult:
     logger.info("[SYNC] Starting full_sync job=%s account=%s user=%s", job_id, account_id, username)
     db = SessionLocal()
     job_uuid = UUID(job_id) if isinstance(job_id, str) else job_id
@@ -22,13 +25,21 @@ async def run_full_sync(job_id: str, account_id: str, username: str, password_en
     if not job:
         logger.error("[SYNC] Job %s not found", job_id)
         db.close()
-        return
+        return FullSyncResult(
+            job_id=job_uuid,
+            account_id=acc_uuid,
+            status="failed",
+            items_scraped=0,
+            error_message="Job not found",
+        )
     job.status = "running"
     job.started_at = datetime.utcnow()
     db.commit()
 
     items_scraped = 0
     page = None
+    error_message = None
+    status = "success"
     try:
         page, new_cookies = await ensure_logged_in(account_id, username, password_encrypted, cookies_json)
 
@@ -127,8 +138,10 @@ async def run_full_sync(job_id: str, account_id: str, username: str, password_en
         logger.info("[SYNC] SUCCESS — %d items scraped", items_scraped)
     except Exception as e:
         db.rollback()
-        job.status = "failed"
-        job.error_message = str(e)[:1000]
+        status = "failed"
+        error_message = str(e)[:1000]
+        job.status = status
+        job.error_message = error_message
         logger.error("[SYNC] FAILED: %s", e)
         await close_context(account_id)
     finally:
@@ -138,3 +151,11 @@ async def run_full_sync(job_id: str, account_id: str, username: str, password_en
         if page:
             await page.close()
         logger.info("[SYNC] Job finished")
+
+    return FullSyncResult(
+        job_id=job_uuid,
+        account_id=acc_uuid,
+        status=status,
+        items_scraped=items_scraped,
+        error_message=error_message,
+    )

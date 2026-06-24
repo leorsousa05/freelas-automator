@@ -2,10 +2,12 @@ import asyncio
 import logging
 from datetime import datetime
 from bs4 import BeautifulSoup
+from app.utils.timing import timed
 
 logger = logging.getLogger(__name__)
 
 
+@timed()
 async def scrape_my_proposals(page) -> list[dict]:
     """Scrape proposals from /my-proposals.
     NOTE: Proposals are loaded dynamically; this parses whatever is in the initial HTML.

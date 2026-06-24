@@ -3,10 +3,12 @@ import logging
 from bs4 import BeautifulSoup
 from .constants import BASE_URL
 from .projects import _parse_proposals_from_soup
+from app.utils.timing import timed
 
 logger = logging.getLogger(__name__)
 
 
+@timed(include_args=["external_id"])
 async def scrape_project_proposals(page, external_id: str, project_url: str | None = None) -> list[dict]:
     """Scrape proposals from a specific project page."""
     url = project_url.split("?")[0] if project_url else f"{BASE_URL}/project/{external_id}"
@@ -36,6 +38,7 @@ async def _get_hidden_input(page, selector: str, default: str = "") -> str:
         return default
 
 
+@timed(include_args=["external_id"])
 async def send_proposal(
     page,
     external_id: str,

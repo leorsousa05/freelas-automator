@@ -7,6 +7,7 @@ from bs4 import BeautifulSoup
 from playwright.async_api import Page
 from .constants import BASE_URL
 from .parsers import parse_info_text, parse_budget, parse_brl
+from app.utils.timing import timed
 
 logger = logging.getLogger(__name__)
 
@@ -130,6 +131,7 @@ async def scrape_projects(page, category_slug: str | None = None, page_num: int 
     return projects
 
 
+@timed(include_args=["external_id"])
 async def scrape_project_detail(page, project_path: str) -> dict | None:
     """Scrape detailed project info from a project page (e.g. /project/...-12345)."""
     url = f"{BASE_URL}{project_path}" if project_path.startswith('/') else project_path
@@ -380,6 +382,7 @@ def _parse_proposals_from_soup(soup) -> list[dict]:
     return proposals
 
 
+@timed(include_args=["external_id"])
 async def scrape_project_full(page, project_path: str) -> dict:
     """Scrape both detail and proposals in a single page navigation."""
     url = f"{BASE_URL}{project_path}" if project_path.startswith('/') else project_path
