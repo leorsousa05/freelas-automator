@@ -1,5 +1,7 @@
 from datetime import datetime, timedelta
 from uuid import UUID
+
+import bcrypt as bcrypt_lib
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from jose import JWTError, jwt
@@ -7,16 +9,26 @@ from passlib.context import CryptContext
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import User
-from app.schemas import Token, LoginRequest, UserOut
+from app.schemas import AuthResponse, LoginRequest, UserCreate, UserOut
 from app.config import settings
 
 router = APIRouter()
 
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+pwd_context = CryptContext(schemes=["pbkdf2_sha256"], deprecated="auto")
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
+LEGACY_BCRYPT_PREFIXES = ("$2a$", "$2b$", "$2y$")
+
+
+def _is_legacy_bcrypt_hash(hashed_password: str) -> bool:
+    return hashed_password.startswith(LEGACY_BCRYPT_PREFIXES)
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
+    if _is_legacy_bcrypt_hash(hashed_password):
+        try:
+            return bcrypt_lib.checkpw(plain_password.encode("utf-8"), hashed_password.encode("utf-8"))
+        except ValueError:
+            return False
     return pwd_context.verify(plain_password, hashed_password)
 
 
@@ -35,7 +47,7 @@ def create_access_token(data: dict, expires_delta: timedelta | None = None) -> s
     return encoded_jwt
 
 
-def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)) -> User:
+async def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)) -> User:
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Could not validate credentials",
@@ -54,14 +66,14 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
     return user
 
 
-def get_current_active_user(current_user: User = Depends(get_current_user)) -> User:
+async def get_current_active_user(current_user: User = Depends(get_current_user)) -> User:
     if not current_user.is_active:
         raise HTTPException(status_code=400, detail="Inactive user")
     return current_user
 
 
-@router.post("/login", response_model=Token)
-def login(data: LoginRequest, db: Session = Depends(get_db)):
+@router.post("/login", response_model=AuthResponse)
+async def login(data: LoginRequest, db: Session = Depends(get_db)):
     user = db.query(User).filter(User.email == data.email).first()
     if not user or not verify_password(data.password, user.hashed_password):
         raise HTTPException(
@@ -70,9 +82,22 @@ def login(data: LoginRequest, db: Session = Depends(get_db)):
             headers={"WWW-Authenticate": "Bearer"},
         )
     access_token = create_access_token(data={"sub": str(user.id)})
-    return Token(access_token=access_token)
+    return AuthResponse(access_token=access_token, user=user)
+
+
+@router.post("/register", response_model=AuthResponse)
+async def register(data: UserCreate, db: Session = Depends(get_db)):
+    existing = db.query(User).filter(User.email == data.email).first()
+    if existing:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Email already registered")
+    user = User(email=data.email, hashed_password=get_password_hash(data.password))
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    access_token = create_access_token(data={"sub": str(user.id)})
+    return AuthResponse(access_token=access_token, user=user)
 
 
 @router.get("/me", response_model=UserOut)
-def read_me(current_user: User = Depends(get_current_active_user)):
+async def read_me(current_user: User = Depends(get_current_active_user)):
     return current_user

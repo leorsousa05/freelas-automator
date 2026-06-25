@@ -1,26 +1,121 @@
-import type { Account, Project, Message, Conversation, ConversationMessage, Proposal, ProposalItem, ScrapingJob, DashboardStats, SendProposalResponse, SubscriptionStatus } from './types'
+import type {
+  Account,
+  Project,
+  Message,
+  Conversation,
+  ConversationMessage,
+  Proposal,
+  ProposalItem,
+  ScrapingJob,
+  DashboardStats,
+  SendProposalResponse,
+  SubscriptionStatus,
+  AccountLoginStatusResponse,
+  AuthResponse,
+  User,
+} from './types'
+import { useAuthStore } from './stores/authStore'
 
 const API = '/api'
 
 async function fetchJSON<T>(url: string, options?: RequestInit): Promise<T> {
+  const { token, clearSession } = useAuthStore.getState()
+  const headers = new Headers(options?.headers || {})
+  if (!headers.has('Content-Type') && options?.body) {
+    headers.set('Content-Type', 'application/json')
+  }
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`)
+  }
   const res = await fetch(url, {
-    headers: { 'Content-Type': 'application/json' },
     ...options,
+    headers,
   })
-  if (!res.ok) throw new Error(await res.text())
+  if (res.status === 401) {
+    clearSession()
+  }
+  if (!res.ok) throw new Error(await readErrorMessage(res.clone()))
   return res.json()
 }
 
+async function fetchEmpty(url: string, options?: RequestInit): Promise<void> {
+  const { token, clearSession } = useAuthStore.getState()
+  const headers = new Headers(options?.headers || {})
+  if (!headers.has('Content-Type') && options?.body) {
+    headers.set('Content-Type', 'application/json')
+  }
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`)
+  }
+  const res = await fetch(url, {
+    ...options,
+    headers,
+  })
+  if (res.status === 401) {
+    clearSession()
+  }
+  if (!res.ok) throw new Error(await readErrorMessage(res.clone()))
+}
+
+async function readErrorMessage(res: Response): Promise<string> {
+  const text = await res.text()
+  if (!text) {
+    return res.statusText || `Request failed with status ${res.status}`
+  }
+
+  try {
+    const parsed = JSON.parse(text) as unknown
+    if (typeof parsed === 'string') {
+      return parsed
+    }
+    if (parsed && typeof parsed === 'object') {
+      const payload = parsed as { detail?: unknown; message?: unknown }
+      if (typeof payload.detail === 'string') {
+        return payload.detail
+      }
+      if (Array.isArray(payload.detail)) {
+        return payload.detail
+          .map((item) => {
+            if (item && typeof item === 'object') {
+              const nested = item as { msg?: unknown }
+              if (typeof nested.msg === 'string') {
+                return nested.msg
+              }
+            }
+            return null
+          })
+          .filter((msg): msg is string => Boolean(msg))
+          .join(', ')
+      }
+      if (typeof payload.message === 'string') {
+        return payload.message
+      }
+    }
+  } catch {
+    // fall through to raw text
+  }
+
+  return text
+}
+
 export const api = {
+  auth: {
+    login: (data: { email: string; password: string }) =>
+      fetchJSON<AuthResponse>(`${API}/auth/login`, { method: 'POST', body: JSON.stringify(data) }),
+    register: (data: { email: string; password: string }) =>
+      fetchJSON<AuthResponse>(`${API}/auth/register`, { method: 'POST', body: JSON.stringify(data) }),
+    me: (signal?: AbortSignal) => fetchJSON<User>(`${API}/auth/me`, { signal }),
+  },
   accounts: {
     list: (signal?: AbortSignal) => fetchJSON<Account[]>(`${API}/accounts`, { signal }),
     create: (data: { platform: string; username: string; password: string }) => fetchJSON<Account>(`${API}/accounts`, { method: 'POST', body: JSON.stringify(data) }),
     testLogin: (data: { platform: string; username: string; password: string }) => fetchJSON<{ success: boolean; message: string }>(`${API}/accounts/test-login`, { method: 'POST', body: JSON.stringify(data) }),
     update: (id: string, data: Partial<Account>) => fetchJSON<Account>(`${API}/accounts/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
-    remove: (id: string) => fetchJSON<void>(`${API}/accounts/${id}`, { method: 'DELETE' }),
+    remove: (id: string) => fetchEmpty(`${API}/accounts/${id}`, { method: 'DELETE' }),
     sync: (id: string) => fetchJSON<{ status: string }>(`${API}/accounts/${id}/sync`, { method: 'POST' }),
     categories: (signal?: AbortSignal) => fetchJSON<Record<string, string>>(`${API}/accounts/categories/available`, { signal }),
     subscription: (id: string, signal?: AbortSignal) => fetchJSON<SubscriptionStatus>(`${API}/accounts/${id}/subscription`, { signal }),
+    loginStatus: (id: string, signal?: AbortSignal) => fetchJSON<AccountLoginStatusResponse>(`${API}/accounts/${id}/login-status`, { signal }),
     projects: (id: string, category?: string, page?: number, signal?: AbortSignal) => {
       const params = new URLSearchParams()
       if (category) params.set('category', category)
@@ -70,7 +165,7 @@ export const api = {
   },
   messages: {
     list: (params?: string, signal?: AbortSignal) => fetchJSON<Message[]>(`${API}/messages?${params || ''}`, { signal }),
-    markRead: (id: string) => fetchJSON<void>(`${API}/messages/${id}/read`, { method: 'PATCH' }),
+    markRead: (id: string) => fetchEmpty(`${API}/messages/${id}/read`, { method: 'PATCH' }),
   },
   conversations: {
     list: (accountId?: string, unreadOnly?: boolean, signal?: AbortSignal) => {
