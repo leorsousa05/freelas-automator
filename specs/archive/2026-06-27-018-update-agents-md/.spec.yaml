@@ -1,0 +1,12 @@
+status: completed
+created_at: "2026-06-27"
+updated_at: "2026-06-27"
+author: codex
+type: docs
+domain: project-rules
+scope: existing codebase
+priority: P2
+title: Update AGENTS.md from scratch
+summary: >
+  Rewrite the project's AGENTS.md file from scratch to document the accurate, up-to-date
+  technologies (Zustand, React Query, Vitest), folder structure, conventions, and security rules.
